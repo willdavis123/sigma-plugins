@@ -1,0 +1,144 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  #stage { width: 100%; height: 100%; box-sizing: border-box; padding: 10px 12px; overflow: auto; background: #FFFFFF; }
+  .grid-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 480px; }
+  .row { display: grid; grid-template-columns: 150px repeat(var(--cols), 1fr); gap: 4px; align-items: stretch; }
+  .head { font-size: 11px; font-weight: 600; color: #6B6B6B; text-transform: uppercase; letter-spacing: .03em; padding: 4px 6px; }
+  .athlete-cell { font-size: 12px; font-weight: 600; color: #2B2B2B; display: flex; flex-direction: column; justify-content: center; padding: 6px 8px; background: #F7F6F5; border-radius: 6px; }
+  .squad-tag { font-size: 10px; font-weight: 400; color: #8A8A8A; }
+  .cell { border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: #FFFFFF; min-height: 30px; }
+  .legend { display: flex; gap: 14px; margin-top: 10px; font-size: 11px; color: #6B6B6B; align-items: center; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 5px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="https://unpkg.com/@sigmacomputing/plugin"></script>
+<script>
+// Outside a real Sigma iframe (e.g. a bare local preview) window.sigmaComputing
+// never initializes -- fall back to the synth() dataset instead of crashing.
+var client = (window.sigmaComputing && window.sigmaComputing.plugin &&
+              window.sigmaComputing.plugin.client) || null;
+
+if (client) {
+  client.config.configureEditorPanel([
+    { name: "source", type: "element" },
+    { name: "athlete", type: "column", source: "source", label: "Athlete" },
+    { name: "squad", type: "column", source: "source", label: "Squad" },
+    { name: "metric", type: "column", source: "source", label: "Metric" },
+    { name: "value", type: "column", source: "source", allowedTypes: ["number"], label: "Risk Value" },
+    { name: "risk", type: "column", source: "source", label: "Risk Level" }
+  ]);
+}
+
+var ORANGE = "#FF7A00";
+var stage = document.getElementById("stage");
+var lastRows = null;
+var unsub = null;
+
+function colorFor(v) {
+  // 0 -> green (low risk), 0.5 -> amber, 1 -> orange/red (high risk) --
+  // VALD's own brand orange doubles as the "needs attention" end of the scale.
+  if (v >= 0.70) return "#E14B3C";
+  if (v >= 0.40) return ORANGE;
+  return "#2FA84F";
+}
+
+function synth() {
+  var athletes = [
+    ["J. Turner", "First Team"], ["M. Oduya", "First Team"],
+    ["K. Blake", "First Team"], ["R. Sato", "First Team"],
+    ["D. Novak", "Development Squad"], ["A. Reyes", "Development Squad"],
+    ["T. Nakamura", "Development Squad"], ["S. Ilic", "Development Squad"],
+    ["C. Muller", "Academy U21"], ["P. Adeyemi", "Academy U21"],
+    ["L. Fontaine", "Academy U21"], ["H. Okafor", "Academy U21"]
+  ];
+  var metrics = ["Jump Asymmetry %", "Eccentric Hamstring Force",
+                 "Isometric Strength Index", "Sprint 10m Time"];
+  var rows = [];
+  athletes.forEach(function(a) {
+    var cells = {};
+    metrics.forEach(function(m, i) {
+      var h = Math.abs(hashCode(a[0] + m)) % 100;
+      cells[m] = h / 100;
+    });
+    rows.push({ athlete: a[0], squad: a[1], cells: cells });
+  });
+  return { metrics: metrics, rows: rows };
+}
+
+function hashCode(s) {
+  var h = 0;
+  for (var i = 0; i < s.length; i++) { h = ((h << 5) - h) + s.charCodeAt(i); h |= 0; }
+  return h;
+}
+
+function toRows(data, cfg) {
+  var athleteCol = data[cfg.athlete], squadCol = data[cfg.squad],
+      metricCol = data[cfg.metric], valueCol = data[cfg.value];
+  if (!athleteCol || !metricCol || !valueCol) return null;
+  var byAthlete = {}, order = [], metricSet = {}, metricOrder = [];
+  for (var i = 0; i < athleteCol.length; i++) {
+    var a = athleteCol[i], m = metricCol[i], v = Number(valueCol[i]);
+    var sq = squadCol ? squadCol[i] : "";
+    if (!byAthlete[a]) { byAthlete[a] = { athlete: a, squad: sq, cells: {} }; order.push(a); }
+    byAthlete[a].cells[m] = v;
+    if (!metricSet[m]) { metricSet[m] = true; metricOrder.push(m); }
+  }
+  return { metrics: metricOrder, rows: order.map(function(a) { return byAthlete[a]; }) };
+}
+
+function render() {
+  var d = lastRows || synth();
+  var cols = d.metrics.length;
+  var html = '<div class="grid-wrap">';
+  html += '<div class="row" style="--cols:' + cols + '"><div class="head"></div>';
+  d.metrics.forEach(function(m) { html += '<div class="head">' + m + '</div>'; });
+  html += '</div>';
+  d.rows.forEach(function(r) {
+    html += '<div class="row" style="--cols:' + cols + '">';
+    html += '<div class="athlete-cell">' + r.athlete +
+            '<span class="squad-tag">' + r.squad + '</span></div>';
+    d.metrics.forEach(function(m) {
+      var v = r.cells[m];
+      if (v === undefined) { html += '<div class="cell" style="background:#EEEEEE;color:#999">–</div>'; return; }
+      html += '<div class="cell" style="background:' + colorFor(v) + '">' +
+              Math.round(v * 100) + '</div>';
+    });
+    html += '</div>';
+  });
+  html += '</div>';
+  html += '<div class="legend">' +
+          '<span><span class="swatch" style="background:#2FA84F"></span>Low</span>' +
+          '<span><span class="swatch" style="background:' + ORANGE + '"></span>Moderate</span>' +
+          '<span><span class="swatch" style="background:#E14B3C"></span>High</span>' +
+          '</div>';
+  stage.innerHTML = html;
+}
+
+var ro = new ResizeObserver(function() { render(); });
+ro.observe(stage);
+
+if (client) {
+  client.config.subscribe(function(cfg) {
+    if (unsub) { unsub(); unsub = null; }
+    if (cfg && cfg.source && cfg.athlete && cfg.metric && cfg.value) {
+      unsub = client.elements.subscribeToElementData(cfg.source, function(data) {
+        lastRows = toRows(data, cfg);
+        render();
+      });
+    } else {
+      lastRows = null;
+      render();
+    }
+  });
+}
+
+render();
+</script>
+</body>
+</html>
